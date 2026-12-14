@@ -36,6 +36,30 @@ function consultText(v) {
   return v === undefined || v === null ? '' : String(v).trim();
 }
 
+  // 백오피스가 전달한 실시간 달력 링크가 http(s) URL일 때만 푸터에 노출한다.
+  function mapFooterCalendar(data) {
+    var homepageFields = data && data.homepage && data.homepage.customFields;
+    var fields = homepageFields || (data && data.customFields) || {};
+    var raw = fields.footer && fields.footer.calendarUrl;
+    var value = typeof raw === 'string' ? raw.trim() : '';
+    var valid = false;
+    if (/^https?:\/\//i.test(value)) {
+      try {
+        var parsed = new URL(value);
+        valid = (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !!parsed.hostname;
+      } catch (error) {
+        valid = false;
+      }
+    }
+    document.querySelectorAll('[data-calendar-wrap]').forEach(function (el) {
+      el.style.display = valid ? '' : 'none';
+    });
+    document.querySelectorAll('[data-calendar-link]').forEach(function (el) {
+      if (valid) el.setAttribute('href', value);
+      else el.removeAttribute('href');
+    });
+  }
+
 var HeaderFooterMapper = {
   // 숙소 한글명: customFields.property.name 우선, 없으면 property.name (C/D/E 동일 컨벤션)
   getPropertyName: function(data) {
@@ -49,6 +73,31 @@ var HeaderFooterMapper = {
     var cf = data && data.homepage && data.homepage.customFields;
     if (cf && cf.property && cf.property.nameEn) return cf.property.nameEn;
     return (data && data.property && data.property.nameEn) || '';
+  },
+
+  // 핵심메시지(con1 동그라미) 글씨·사진 — index / main 공용.
+  // 백오피스 핵심메시지(index.sections[0].signature) 값이 우선이고, 비어 있을 때만
+  // 예전 임포트가 원본 값을 담아 둔 칸으로 채운다.
+  //   글씨 → customFields.property.nameEn (원본 필기체)
+  //   사진 → customFields.property.images 의 외경 (원본 소개 페이지의 같은 동그라미 사진)
+  getCon1Content: function(data) {
+    var cf = (data && data.homepage && data.homepage.customFields) || {};
+    var sections = cf.pages && cf.pages.index && cf.pages.index.sections;
+    var signature = (sections && sections[0] && sections[0].signature) || {};
+    var property = cf.property || {};
+
+    var images = signature.images || [];
+    if (!images.length) {
+      images = (property.images || []).filter(function(img) {
+        return img && img.category === 'property_exterior' && img.url;
+      });
+    }
+    var selected = images.find(function(img) { return img.isSelected; });
+
+    return {
+      title: signature.title || property.nameEn || '',
+      imageUrl: (selected && selected.url) || (images[0] && images[0].url) || ''
+    };
   },
 
   // 객실 유형 + 구조 조합 (예: "독채형/분리형/ 침대룸2 거실 주방 화장실2")
@@ -315,6 +364,11 @@ var HeaderFooterMapper = {
     var ybsId = data.property.ybsId;
     var ybsUrl = 'https://rev.yapen.co.kr/external?ypIdx=';
 
+    // 예약 버튼 위 「특가」 배지도 YBS 가 켜진 숙소만 (B·D·J 와 같은 운영 규칙)
+    document.querySelectorAll('[data-ybs-badge]').forEach(function(badge) {
+      badge.style.display = ybsId ? '' : 'none';
+    });
+
     ybsButtons.forEach(function(button) {
       var link = button.querySelector('a');
 
@@ -384,23 +438,36 @@ var HeaderFooterMapper = {
   // 프리뷰는 같은 페이지에서 다시 매핑하므로 매번 표시 상태를 되돌린다.
   mapRuralStayMark: function(data) {
     var cf = (data && data.homepage && data.homepage.customFields) || {};
-    var mark = cf.footer && cf.footer.ruralStayMark;
-    var markUrl = mark && mark.url ? String(mark.url) : '';
+    var footerMarks = (cf.footer || {});
+    var marks = Array.isArray(footerMarks.ruralStayMarks)
+      ? footerMarks.ruralStayMarks.slice(0, 3)
+      : [footerMarks.ruralStayMark];
+    var markUrl = marks.some(function (mark) { return mark && mark.url; });
 
     document.querySelectorAll('[data-footer-rural-stay-mark-wrap]').forEach(function (wrap) {
       wrap.style.display = markUrl ? '' : 'none';
     });
-    document.querySelectorAll('[data-footer-rural-stay-mark]').forEach(function (img) {
-      if (!markUrl) {
-        img.removeAttribute('src');
-        return;
-      }
-      img.src = markUrl;
-      img.alt = (mark.description && String(mark.description).trim()) || '농어촌민박사업자';
+    document.querySelectorAll('[data-footer-rural-stay-mark-wrap]').forEach(function (wrap) {
+      var images = wrap.querySelectorAll('[data-footer-rural-stay-mark]');
+      var count = marks.filter(function (mark) { return mark && mark.url; }).length;
+      images.forEach(function (img, index) {
+        var mark = marks[index];
+        var url = mark && mark.url ? String(mark.url) : '';
+        img.style.display = url ? 'inline-block' : 'none';
+        img.style.maxWidth = count > 1 ? 'calc((100% - ' + 12 * (count - 1) + 'px) / ' + count + ')' : '';
+        img.style.marginLeft = url && marks.slice(0, index).some(function (prev) { return prev && prev.url; }) ? '12px' : '';
+        if (!url) {
+          img.removeAttribute('src');
+          return;
+        }
+        img.src = url;
+        img.alt = (mark.description && String(mark.description).trim()) || '농어촌민박사업자';
+      });
     });
   },
 
   mapFooter: function(data) {
+    mapFooterCalendar(data);
     if (!data || !data.property) return;
 
     this.mapCopyright(data);
